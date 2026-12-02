@@ -1,7 +1,7 @@
-/* app.js — Manicure v6 (PWA + Auth JWT + Configurações + Aba Eu + Menu 3 Pontinhos) */
+/* app.js — Manicure v7 (PWA + Auth JWT + Configurações + Aba Eu + E-mail Resend) */
 
-const SUPABASE_URL = 'https://rxvyviobnjhxxgdqrsnj.supabase.co';
-const SUPABASE_KEY = 'sb_publishable_mBRRtDwsUCKJl8DLJmz_3g_bnz492DF'; // <-- Cole sua chave sb_publishable_... aqui
+const SUPABASE_URL = 'https://supabase.co';
+const SUPABASE_KEY = 'COLE_SUA_SUPABASE_PUBLISHABLE_KEY_AQUI'; // <-- Cole sua chave sb_publishable_... aqui
 const AUTH_STORAGE_KEY = 'ajullya_auth_session_v1';
 
 /* Registro do Service Worker (PWA) */
@@ -164,7 +164,7 @@ async function syncAllFromSupabase() {
       canceled: false
     };
     const k = formatDateKey(new Date(t.startISO));
-    if (!cacheTasks[k]) cacheTasks[k] = [];
+    if (!Array.isArray(cacheTasks[k])) cacheTasks[k] = [];
     cacheTasks[k].push(t);
   });
 }
@@ -239,7 +239,6 @@ const clientPhone = document.getElementById('clientPhone');
 const clientEmail = document.getElementById('clientEmail');
 const btnAddClient = document.getElementById('btnAddClient');
 const clientsTable = document.getElementById('clientsTable');
-
 
 const procName = document.getElementById('procName');
 const procPrice = document.getElementById('procPrice');
@@ -389,7 +388,7 @@ function renderMeView() {
   let monthCount = 0;
 
   Object.keys(cacheTasks).forEach(k => {
-    if (k.startsWith(ym)) {
+    if (k.startsWith(ym) && Array.isArray(cacheTasks[k])) {
       cacheTasks[k].forEach(t => {
         monthCount++;
         if (t.done) monthTotal += Number(t.price) || 0;
@@ -437,7 +436,7 @@ moreReport.addEventListener('click', () => { window.location.href = 'tabela.html
 
 async function seedIfEmpty(){
   if(Object.keys(cacheClients).length === 0){
-    const c1 = { id:'c1', name:'Maria', phone:'(11)99999-0001' };
+    const c1 = { id:'c1', name:'Maria', phone:'(11)99999-0001', email:'' };
     const { error } = await db.insert('clients', c1);
     if(!error) cacheClients['c1'] = c1;
   }
@@ -529,7 +528,7 @@ function refreshProcsTable(){
 btnAddClient.addEventListener('click', async ()=>{
   const name=(clientName.value||'').trim(); if(!name){ alert('Nome obrigatório'); return; }
   const phone=(clientPhone.value||'').trim();
-  const email=(clientEmail.value||'').trim();
+  const email=clientEmail ? (clientEmail.value||'').trim() : '';
   const id='c'+Date.now().toString(36);
   const newClient = { id, name, phone, email };
   btnAddClient.disabled = true;
@@ -537,7 +536,7 @@ btnAddClient.addEventListener('click', async ()=>{
   btnAddClient.disabled = false;
   if(error){ alert('Erro ao salvar cliente: ' + error.message); return; }
   cacheClients[id] = newClient;
-  clientName.value=''; clientPhone.value=''; clientEmail.value='';
+  clientName.value=''; clientPhone.value=''; if(clientEmail) clientEmail.value='';
   refreshClientOptions(); refreshClientsTable();
 });
 
@@ -592,7 +591,7 @@ function renderCalendar(){
 }
 
 function renderTasksForSelectedDay(){
-  const tasks = loadTasks(); const key = formatDateKey(selectedDate); const list = tasks[key] || [];
+  const tasks = loadTasks(); const key = formatDateKey(selectedDate); const list = Array.isArray(tasks[key]) ? tasks[key] : [];
   const clients = loadClients(); const procs = loadProcs();
   tasksContainer.innerHTML = '';
   const header = document.createElement('div'); header.style.fontWeight='700'; header.style.margin='0 12px'; header.style.color='#334155';
@@ -705,7 +704,7 @@ btnSave.addEventListener('click', async ()=>{
   btnSave.disabled = false;
   if(error){ alert('Erro ao salvar agendamento: ' + error.message); return; }
 
-    // Dispara e-mail automático de confirmação via Supabase Edge Function
+  // Dispara e-mail automático de confirmação via Supabase Edge Function
   if (!isEdit) {
     auth.getValidToken().then(token => {
       fetch(`${SUPABASE_URL}/functions/v1/notify-email`, {
@@ -720,20 +719,22 @@ btnSave.addEventListener('click', async ()=>{
     });
   }
 
-
   const key = formatDateKey(startDT);
-  if(!cacheTasks[key]) cacheTasks[key] = [];
-  if(isEdit){
+  if (!Array.isArray(cacheTasks[key])) cacheTasks[key] = [];
+  if (isEdit) {
     const oldKey = editingTaskMeta.dateKey;
-    if(oldKey && cacheTasks[oldKey]){
+    if (oldKey && Array.isArray(cacheTasks[oldKey])) {
       cacheTasks[oldKey] = cacheTasks[oldKey].filter(t => t.id !== taskId);
-      if(cacheTasks[oldKey].length === 0) delete cacheTasks[oldKey];
+      if (cacheTasks[oldKey].length === 0) delete cacheTasks[oldKey];
     }
   }
   cacheTasks[key].push(newTask);
 
-  modalBackdrop.style.display = 'none'; editingTaskMeta = null;
-  renderTasksForSelectedDay(); renderCalendar(); renderDayTableIfOpen();
+  modalBackdrop.style.display = 'none';
+  editingTaskMeta = null;
+  renderTasksForSelectedDay();
+  renderCalendar();
+  renderDayTableIfOpen();
 });
 
 function detectOverlapForTask(task, editingMeta){
@@ -759,7 +760,7 @@ function detectOverlapForTask(task, editingMeta){
 
 async function toggleDone(task){
   const key = formatDateKey(new Date(task.startISO));
-  const list = cacheTasks[key] || [];
+  const list = Array.isArray(cacheTasks[key]) ? cacheTasks[key] : [];
   const idx = list.findIndex(t=>t.id===task.id);
   if(idx>=0){
     const newDone = !list[idx].done;
@@ -788,7 +789,7 @@ btnConfirmDelete.addEventListener('click', async ()=>{
   if(error){ alert('Erro ao cancelar: ' + error.message); return; }
 
   const key = formatDateKey(new Date(taskToDelete.startISO));
-  const list = cacheTasks[key] || [];
+  const list = Array.isArray(cacheTasks[key]) ? cacheTasks[key] : [];
   const idx = list.findIndex(t=>t.id===taskToDelete.id);
   if(idx>=0){
     list.splice(idx,1);
@@ -819,7 +820,7 @@ function renderDayTableForSelected(){
     const line = document.createElement('div'); line.className='hour-line'; line.style.top = `${y}px`; timelineGrid.appendChild(line);
   }
 
-  const tasks = loadTasks(); const key = formatDateKey(selectedDate); const list = (tasks[key] || []).slice().sort((a,b)=> new Date(a.startISO) - new Date(b.startISO));
+  const tasks = loadTasks(); const key = formatDateKey(selectedDate); const list = (Array.isArray(tasks[key]) ? tasks[key] : []).slice().sort((a,b)=> new Date(a.startISO) - new Date(b.startISO));
   const clients = loadClients(); const procs = loadProcs();
 
   const extraMarkers = new Set();
@@ -960,4 +961,3 @@ async function init(){
   }
 }
 init();
-
