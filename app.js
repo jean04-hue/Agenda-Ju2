@@ -1,8 +1,15 @@
-/* app.js — Manicure v5 (Autenticação JWT + Supabase REST Nativo) */
+/* app.js — Manicure v6 (PWA + Auth JWT + Configurações + Aba Eu + Menu 3 Pontinhos) */
 
 const SUPABASE_URL = 'https://rxvyviobnjhxxgdqrsnj.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_mBRRtDwsUCKJl8DLJmz_3g_bnz492DF'; // <-- Cole sua chave sb_publishable_... aqui
 const AUTH_STORAGE_KEY = 'ajullya_auth_session_v1';
+
+/* Registro do Service Worker (PWA) */
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(err => console.warn('SW:', err));
+  });
+}
 
 /* Gerenciador de Autenticação e Token JWT */
 const auth = {
@@ -37,8 +44,6 @@ const auth = {
     const session = this.getSession();
     if (!session) return null;
     if (Date.now() < session.expires_at) return session.access_token;
-
-    // Renova o token automaticamente usando refresh_token
     try {
       const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
         method: 'POST',
@@ -58,16 +63,17 @@ const auth = {
 
 /* Cliente REST autenticado com Token JWT */
 const db = {
-  async req(path, method = 'GET', body = null) {
+  async req(path, method = 'GET', body = null, extraHeaders = {}) {
     const token = await auth.getValidToken();
     if (!token) { auth.logout(); return { data: null, error: { message: 'Sessão expirada' } }; }
 
-    const headers = {
+    const headers = Object.assign({
       'apikey': SUPABASE_KEY,
       'Authorization': `Bearer ${token}`,
       'Content-Type': 'application/json',
       'Prefer': 'return=representation'
-    };
+    }, extraHeaders);
+
     const opts = { method, headers };
     if (body) opts.body = JSON.stringify(body);
     try {
@@ -85,20 +91,27 @@ const db = {
   },
   select(table) { return this.req(`${table}?select=*`, 'GET'); },
   insert(table, row) { return this.req(table, 'POST', row); },
+  upsert(table, row) { return this.req(table, 'POST', row, { 'Prefer': 'resolution=merge-duplicates,return=representation' }); },
   update(table, id, fields) { return this.req(`${table}?id=eq.${encodeURIComponent(id)}`, 'PATCH', fields); },
   remove(table, id) { return this.req(`${table}?id=eq.${encodeURIComponent(id)}`, 'DELETE'); }
 };
 
 const locale = 'pt-BR';
-const TIMELINE_START_HOUR = 8;
-const TIMELINE_END_HOUR = 23;
 const PIXELS_PER_MIN = 1;
+
+let appSettings = {
+  id: 'default',
+  startHour: 8,
+  endHour: 23,
+  bufferMin: 0,
+  studioName: 'Agenda da Ajullya'
+};
 
 let cacheTasks = {};
 let cacheClients = {};
 let cacheProcs = {};
+let deferredInstallPrompt = null;
 
-/* helpers */
 function pad(n){ return String(n).padStart(2,'0'); }
 function parseLocalDT(v){ return v ? new Date(v) : null; }
 function toLocalDTInput(d){ if(!d) return ''; return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; }
@@ -109,13 +122,25 @@ function formatCurrency(v){ return `R$ ${Number(v||0).toFixed(2)}`; }
 function formatDurationLabel(m){ if(m<60) return `${m} min`; const h=Math.floor(m/60), mm=m%60; return mm===0?`${h} h`:`${h} h ${mm} min`; }
 function toTimeLabel(d){ return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
 
-/* Sincronização com Supabase */
 async function syncAllFromSupabase() {
-  const [resClients, resProcs, resTasks] = await Promise.all([
+  const [resClients, resProcs, resTasks, resSettings] = await Promise.all([
     db.select('clients'),
     db.select('procedures'),
-    db.select('tasks')
+    db.select('tasks'),
+    db.select('settings')
   ]);
+
+  if (resSettings.data && resSettings.data.length > 0) {
+    const s = resSettings.data[0];
+    appSettings = {
+      id: s.id || 'default',
+      startHour: Number(s.start_hour ?? 8),
+      endHour: Number(s.end_hour ?? 23),
+      bufferMin: Number(s.buffer_min ?? 0),
+      studioName: s.studio_name || 'Agenda da Ajullya'
+    };
+  }
+  applySettingsToUI();
 
   cacheClients = {};
   (resClients.data || []).forEach(c => { cacheClients[c.id] = c; });
@@ -144,11 +169,20 @@ async function syncAllFromSupabase() {
   });
 }
 
+function applySettingsToUI() {
+  document.title = appSettings.studioName;
+  const headerEl = document.getElementById('drawerStudioHeader');
+  const profTitle = document.getElementById('profileStudioTitle');
+  const meHours = document.getElementById('meHoursLabel');
+  if (headerEl) headerEl.textContent = appSettings.studioName;
+  if (profTitle) profTitle.textContent = appSettings.studioName;
+  if (meHours) meHours.textContent = `${pad(appSettings.startHour)}:00 - ${pad(appSettings.endHour)}:00`;
+}
+
 function loadTasks(){ return cacheTasks; }
 function loadClients(){ return cacheClients; }
 function loadProcs(){ return cacheProcs; }
 
-/* DOM */
 const loginOverlay = document.getElementById('loginOverlay');
 const appContainer = document.getElementById('app');
 const loginForm = document.getElementById('loginForm');
@@ -172,6 +206,9 @@ const btnSave = document.getElementById('btnSave');
 const btnCancel = document.getElementById('btnCancel');
 
 const tasksContainer = document.getElementById('tasksContainer');
+const tableView = document.getElementById('tableView');
+const meView = document.getElementById('meView');
+
 const fab = document.getElementById('fab');
 const btnCollapse = document.getElementById('btn-collapse');
 
@@ -179,7 +216,6 @@ const drawer = document.getElementById('drawer');
 const drawerBackdrop = document.getElementById('drawerBackdrop');
 const btnHamburger = document.getElementById('btn-hamburger');
 
-const tableView = document.getElementById('tableView');
 const tableDayLabel = document.getElementById('tableDayLabel');
 const timelineLabels = document.getElementById('timelineLabels');
 const timelineGrid = document.getElementById('timelineGrid');
@@ -190,6 +226,7 @@ const tableNextDay = document.getElementById('tableNextDay');
 const drawerClientsBtn = document.getElementById('drawer-clients-btn');
 const drawerProcsBtn = document.getElementById('drawer-procs-btn');
 const drawerReportBtn = document.getElementById('drawer-report-btn');
+const drawerSettingsBtn = document.getElementById('drawer-settings-btn');
 const drawerLogoutBtn = document.getElementById('drawer-logout-btn');
 
 const drawerContentBackdrop = document.getElementById('drawerContentBackdrop');
@@ -213,9 +250,43 @@ const inputCancelReason = document.getElementById('inputCancelReason');
 const btnConfirmDelete = document.getElementById('btnConfirmDelete');
 
 const restNotice = document.getElementById('restNotice');
+const restNoticeText = document.getElementById('restNoticeText');
 const noticeClose = document.getElementById('noticeClose');
 
-/* Evento de Login */
+const settingsBackdrop = document.getElementById('settingsBackdrop');
+const cfgStudioName = document.getElementById('cfgStudioName');
+const cfgStartHour = document.getElementById('cfgStartHour');
+const cfgEndHour = document.getElementById('cfgEndHour');
+const cfgBufferMin = document.getElementById('cfgBufferMin');
+const btnCancelSettings = document.getElementById('btnCancelSettings');
+const btnSaveSettings = document.getElementById('btnSaveSettings');
+
+const btnMore = document.getElementById('btn-more');
+const moreMenu = document.getElementById('moreMenu');
+const moreToday = document.getElementById('more-today');
+const moreSync = document.getElementById('more-sync');
+const moreInstall = document.getElementById('more-install');
+const moreReport = document.getElementById('more-report');
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  moreInstall.style.display = 'flex';
+  const meBtnInstall = document.getElementById('meBtnInstall');
+  if (meBtnInstall) meBtnInstall.style.display = 'block';
+});
+
+async function triggerInstallPWA() {
+  if (!deferredInstallPrompt) {
+    alert('Para instalar: toque no menu do navegador (Compartilhar no iPhone ou 3 pontinhos no Android) e escolha "Adicionar à Tela Inicial".');
+    return;
+  }
+  deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice;
+  deferredInstallPrompt = null;
+  moreInstall.style.display = 'none';
+}
+
 loginForm.addEventListener('submit', async (e) => {
   e.preventDefault();
   loginError.style.display = 'none';
@@ -239,7 +310,6 @@ drawerLogoutBtn.addEventListener('click', () => {
   if (confirm('Deseja sair da conta?')) auth.logout();
 });
 
-/* state */
 let currentDate = new Date();
 let selectedDate = new Date();
 let collapsed = false;
@@ -254,6 +324,114 @@ function buildDurationOptions(sel){
 }
 buildDurationOptions(selectDuration);
 buildDurationOptions(procDuration);
+
+function buildHourOptions(){
+  cfgStartHour.innerHTML = '';
+  cfgEndHour.innerHTML = '';
+  for(let h=5; h<=23; h++){
+    const o1 = document.createElement('option'); o1.value = h; o1.textContent = `${pad(h)}:00`; cfgStartHour.appendChild(o1);
+    const o2 = document.createElement('option'); o2.value = h; o2.textContent = `${pad(h)}:00`; cfgEndHour.appendChild(o2);
+  }
+}
+buildHourOptions();
+
+function openSettingsModal(){
+  drawer.classList.remove('open');
+  drawerBackdrop.style.display = 'none';
+  cfgStudioName.value = appSettings.studioName;
+  cfgStartHour.value = String(appSettings.startHour);
+  cfgEndHour.value = String(appSettings.endHour);
+  cfgBufferMin.value = String(appSettings.bufferMin);
+  settingsBackdrop.style.display = 'flex';
+}
+btnCancelSettings.addEventListener('click', () => { settingsBackdrop.style.display = 'none'; });
+
+btnSaveSettings.addEventListener('click', async () => {
+  const startH = Number(cfgStartHour.value);
+  const endH = Number(cfgEndHour.value);
+  if (endH <= startH) {
+    alert('O horário de encerramento deve ser maior que o de início.');
+    return;
+  }
+  const newSettings = {
+    id: 'default',
+    studio_name: (cfgStudioName.value || '').trim() || 'Agenda da Ajullya',
+    start_hour: startH,
+    end_hour: endH,
+    buffer_min: Number(cfgBufferMin.value) || 0
+  };
+  btnSaveSettings.disabled = true;
+  const { error } = await db.upsert('settings', newSettings);
+  btnSaveSettings.disabled = false;
+  if (error) { alert('Erro ao salvar configurações: ' + error.message); return; }
+
+  appSettings = {
+    id: 'default',
+    studioName: newSettings.studio_name,
+    startHour: newSettings.start_hour,
+    endHour: newSettings.end_hour,
+    bufferMin: newSettings.buffer_min
+  };
+  applySettingsToUI();
+  settingsBackdrop.style.display = 'none';
+  renderDayTableIfOpen();
+});
+
+function renderMeView() {
+  const session = auth.getSession();
+  document.getElementById('profileUserEmail').textContent = (session && session.user && session.user.email) ? session.user.email : 'Conta conectada';
+
+  const now = new Date();
+  const ym = `${now.getFullYear()}-${pad(now.getMonth()+1)}`;
+  let monthTotal = 0;
+  let monthCount = 0;
+
+  Object.keys(cacheTasks).forEach(k => {
+    if (k.startsWith(ym)) {
+      cacheTasks[k].forEach(t => {
+        monthCount++;
+        if (t.done) monthTotal += Number(t.price) || 0;
+      });
+    }
+  });
+
+  document.getElementById('meMonthTotal').textContent = formatCurrency(monthTotal);
+  document.getElementById('meMonthCount').textContent = String(monthCount);
+  document.getElementById('meClientsCount').textContent = String(Object.keys(cacheClients).length);
+  document.getElementById('meHoursLabel').textContent = `${pad(appSettings.startHour)}:00 - ${pad(appSettings.endHour)}:00`;
+}
+
+document.getElementById('meBtnInstall').addEventListener('click', triggerInstallPWA);
+document.getElementById('meBtnSettings').addEventListener('click', openSettingsModal);
+document.getElementById('meBtnLogout').addEventListener('click', () => {
+  if (confirm('Deseja sair da conta?')) auth.logout();
+});
+
+btnMore.addEventListener('click', (e) => {
+  e.stopPropagation();
+  moreMenu.classList.toggle('open');
+});
+document.addEventListener('click', () => { moreMenu.classList.remove('open'); });
+
+moreToday.addEventListener('click', () => {
+  selectedDate = new Date();
+  currentDate = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1);
+  renderCalendar();
+  renderTasksForSelectedDay();
+  renderDayTableIfOpen();
+});
+
+moreSync.addEventListener('click', async () => {
+  await syncAllFromSupabase();
+  renderCalendar();
+  renderTasksForSelectedDay();
+  renderDayTableIfOpen();
+  renderMeView();
+  alert('Dados sincronizados com o banco!');
+});
+
+moreInstall.addEventListener('click', triggerInstallPWA);
+moreReport.addEventListener('click', () => { window.location.href = 'tabela.html'; });
 
 async function seedIfEmpty(){
   if(Object.keys(cacheClients).length === 0){
@@ -447,7 +625,10 @@ function openModalForCreate(date = selectedDate, timeStr = ''){
   if(timeStr){
     const [hh,mm] = timeStr.split(':').map(Number);
     start = new Date(date.getFullYear(), date.getMonth(), date.getDate(), hh, mm);
-  } else start = new Date(date.getFullYear(), date.getMonth(), date.getDate(), Math.max(date.getHours(), TIMELINE_START_HOUR), 0);
+  } else {
+    const defaultHour = Math.min(Math.max(date.getHours(), appSettings.startHour), appSettings.endHour - 1);
+    start = new Date(date.getFullYear(), date.getMonth(), date.getDate(), defaultHour, 0);
+  }
   inputStart.value = toLocalDTInput(start);
   selectDuration.value = '60';
   modalBackdrop.style.display = 'flex';
@@ -470,7 +651,7 @@ selectProcedure.addEventListener('change', ()=>{
 });
 
 function isStartAllowed(dt){
-  if(dt.getHours() >= TIMELINE_END_HOUR) return false;
+  if (dt.getHours() < appSettings.startHour || dt.getHours() >= appSettings.endHour) return false;
   return true;
 }
 
@@ -478,7 +659,11 @@ btnSave.addEventListener('click', async ()=>{
   const clientId = selectClient.value; const procId = selectProcedure.value; const startVal = inputStart.value; const durationMin = Number(selectDuration.value); const price = Number(inputPrice.value) || 0;
   if(!clientId){ alert('Selecione um cliente'); return; } if(!procId){ alert('Selecione um procedimento'); return; } if(!startVal){ alert('Escolha data/hora de início'); return; }
   const startDT = parseLocalDT(startVal);
-  if(!isStartAllowed(startDT)){ restNotice.style.display = 'flex'; return; }
+  if(!isStartAllowed(startDT)){
+    restNoticeText.textContent = `O expediente configurado é das ${pad(appSettings.startHour)}:00 às ${pad(appSettings.endHour)}:00. Escolha um horário dentro desse período.`;
+    restNotice.style.display = 'flex';
+    return;
+  }
 
   const isEdit = editingTaskMeta && editingTaskMeta.mode === 'edit';
   const taskId = isEdit ? editingTaskMeta.id : ('t'+Date.now().toString(36));
@@ -491,7 +676,8 @@ btnSave.addEventListener('click', async ()=>{
 
   const conflicts = detectOverlapForTask(newTask, editingTaskMeta);
   if(conflicts.length > 0){
-    alert('Conflito: horário sobreposto. Escolha outro horário ou edite o outro agendamento.');
+    const msgBuffer = appSettings.bufferMin > 0 ? ` (incluindo ${appSettings.bufferMin} min de intervalo configurado)` : '';
+    alert(`Conflito: horário sobreposto${msgBuffer}. Escolha outro horário.`);
     return;
   }
 
@@ -531,7 +717,9 @@ btnSave.addEventListener('click', async ()=>{
 });
 
 function detectOverlapForTask(task, editingMeta){
-  const start = new Date(task.startISO); const end = addMinutes(start, task.durationMin);
+  const buf = appSettings.bufferMin || 0;
+  const start = new Date(task.startISO);
+  const end = addMinutes(start, task.durationMin + buf);
   const tasks = loadTasks();
   const keysToCheck = new Set();
   keysToCheck.add(formatDateKey(start));
@@ -541,7 +729,8 @@ function detectOverlapForTask(task, editingMeta){
   keysToCheck.forEach(k=>{
     (Array.isArray(tasks[k]) ? tasks[k] : []).forEach(t=>{
       if(editingMeta && editingMeta.mode==='edit' && editingMeta.id === t.id) return;
-      const s = new Date(t.startISO); const e = addMinutes(s, t.durationMin);
+      const s = new Date(t.startISO);
+      const e = addMinutes(s, t.durationMin + buf);
       if(start < e && s < end) conflicts.push(t);
     });
   });
@@ -590,20 +779,22 @@ btnConfirmDelete.addEventListener('click', async ()=>{
 noticeClose.addEventListener('click', ()=>{ restNotice.style.display='none'; });
 
 function renderDayTableForSelected(){
+  const startH = appSettings.startHour;
+  const endH = appSettings.endHour;
   tableDayLabel.textContent = selectedDate.toLocaleDateString(locale, { weekday:'long', day:'2-digit', month:'long' });
-  const totalMinutes = (TIMELINE_END_HOUR - TIMELINE_START_HOUR) * 60;
+  const totalMinutes = (endH - startH) * 60;
   const heightPx = totalMinutes * PIXELS_PER_MIN;
 
   timelineLabels.innerHTML = '';
-  for(let h = TIMELINE_START_HOUR; h<=TIMELINE_END_HOUR; h++){
+  for(let h = startH; h <= endH; h++){
     const lab = document.createElement('div'); lab.className='label'; lab.style.height = `${60 * PIXELS_PER_MIN}px`; lab.textContent = `${pad(h)}:00`;
     timelineLabels.appendChild(lab);
   }
 
   timelineGrid.innerHTML = ''; timelineGrid.style.height = `${heightPx}px`; timelineGrid.style.position = 'relative';
 
-  for(let h = TIMELINE_START_HOUR; h<=TIMELINE_END_HOUR; h++){
-    const minutes = (h - TIMELINE_START_HOUR) * 60;
+  for(let h = startH; h <= endH; h++){
+    const minutes = (h - startH) * 60;
     const y = minutes * PIXELS_PER_MIN;
     const line = document.createElement('div'); line.className='hour-line'; line.style.top = `${y}px`; timelineGrid.appendChild(line);
   }
@@ -619,15 +810,15 @@ function renderDayTableForSelected(){
   });
 
   Array.from(extraMarkers).sort((a,b)=>a-b).forEach(ms=>{
-    const dt = new Date(Number(ms)); const minutesFromStart = (dt.getHours()*60 + dt.getMinutes()) - TIMELINE_START_HOUR*60;
-    if(minutesFromStart >= 0 && minutesFromStart <= (TIMELINE_END_HOUR - TIMELINE_START_HOUR)*60){
+    const dt = new Date(Number(ms)); const minutesFromStart = (dt.getHours()*60 + dt.getMinutes()) - startH*60;
+    if(minutesFromStart >= 0 && minutesFromStart <= (endH - startH)*60){
       const marker = document.createElement('div'); marker.className = 'marker-line'; marker.style.top = `${minutesFromStart * PIXELS_PER_MIN}px`; timelineGrid.appendChild(marker);
     }
   });
 
   list.forEach(t=>{
     const s = new Date(t.startISO);
-    const top = ((s.getHours()*60 + s.getMinutes()) - TIMELINE_START_HOUR*60) * PIXELS_PER_MIN;
+    const top = ((s.getHours()*60 + s.getMinutes()) - startH*60) * PIXELS_PER_MIN;
     const height = Math.max(46, t.durationMin * PIXELS_PER_MIN);
     const block = document.createElement('div'); block.className = 'task-block-abs task-gradient';
     block.style.top = `${top}px`; block.style.height = `${height}px`; block.style.zIndex = 20;
@@ -651,10 +842,14 @@ function renderDayTableForSelected(){
   clickLayer.addEventListener('click', ev=>{
     const rect = timelineGrid.getBoundingClientRect(); const y = ev.clientY - rect.top;
     let minsFromStart = Math.round(y / PIXELS_PER_MIN);
-    minsFromStart = Math.max(0, Math.min(minsFromStart, (TIMELINE_END_HOUR - TIMELINE_START_HOUR)*60));
+    minsFromStart = Math.max(0, Math.min(minsFromStart, (endH - startH)*60));
     minsFromStart = Math.round(minsFromStart / 15) * 15;
-    const hh = Math.floor(minsFromStart / 60) + TIMELINE_START_HOUR; const mm = minsFromStart % 60;
-    if(hh >= TIMELINE_END_HOUR){ restNotice.style.display='flex'; return; }
+    const hh = Math.floor(minsFromStart / 60) + startH; const mm = minsFromStart % 60;
+    if(hh >= endH){
+      restNoticeText.textContent = `O expediente encerra às ${pad(endH)}:00.`;
+      restNotice.style.display='flex';
+      return;
+    }
     openModalForCreate(selectedDate, `${pad(hh)}:${pad(mm)}`);
   });
   timelineGrid.appendChild(clickLayer);
@@ -662,15 +857,44 @@ function renderDayTableForSelected(){
 
 function renderDayTableIfOpen(){ if(tableView.style.display !== 'none') renderDayTableForSelected(); }
 
+function switchBottomTab(tab) {
+  document.getElementById('nav-table').classList.remove('active');
+  document.getElementById('nav-calendar').classList.remove('active');
+  document.getElementById('nav-me').classList.remove('active');
+
+  calendarCard.style.display = 'none';
+  tasksContainer.style.display = 'none';
+  tableView.style.display = 'none';
+  meView.style.display = 'none';
+  fab.style.display = 'flex';
+
+  if (tab === 'table') {
+    document.getElementById('nav-table').classList.add('active');
+    tableView.style.display = '';
+    renderDayTableForSelected();
+  } else if (tab === 'me') {
+    document.getElementById('nav-me').classList.add('active');
+    meView.style.display = '';
+    fab.style.display = 'none';
+    renderMeView();
+  } else {
+    document.getElementById('nav-calendar').classList.add('active');
+    calendarCard.style.display = '';
+    tasksContainer.style.display = '';
+    renderTasksForSelectedDay();
+  }
+}
+
+document.getElementById('nav-table').addEventListener('click', () => switchBottomTab('table'));
+document.getElementById('nav-calendar').addEventListener('click', () => switchBottomTab('calendar'));
+document.getElementById('nav-me').addEventListener('click', () => switchBottomTab('me'));
+
 document.getElementById('nav-prev').addEventListener('click', ()=>{ currentDate = new Date(currentDate.getFullYear(), currentDate.getMonth()-1, 1); renderCalendar(); });
 document.getElementById('nav-next').addEventListener('click', ()=>{ currentDate = new Date(currentDate.getFullYear(), currentDate.getMonth()+1, 1); renderCalendar(); });
 btnCollapse.addEventListener('click', ()=>{ collapsed = !collapsed; applyCollapseState(); });
 
 btnHamburger.addEventListener('click', ()=>{ drawer.classList.add('open'); drawerBackdrop.style.display='block'; });
 drawerBackdrop.addEventListener('click', ()=>{ drawer.classList.remove('open'); drawerBackdrop.style.display='none'; });
-
-document.getElementById('nav-table').addEventListener('click', ()=>{ document.querySelector('.calendar-card').style.display='none'; tasksContainer.style.display='none'; tableView.style.display=''; renderDayTableForSelected(); document.getElementById('nav-table').classList.add('active'); document.getElementById('nav-calendar').classList.remove('active'); });
-document.getElementById('nav-calendar').addEventListener('click', ()=>{ document.querySelector('.calendar-card').style.display=''; tasksContainer.style.display=''; tableView.style.display='none'; renderTasksForSelectedDay(); document.getElementById('nav-table').classList.remove('active'); document.getElementById('nav-calendar').classList.add('active'); });
 
 fab.addEventListener('click', ()=>{ openModalForCreate(selectedDate, `${pad(selectedDate.getHours())}:${pad(Math.floor(selectedDate.getMinutes()/15)*15)}`); });
 
@@ -680,6 +904,7 @@ tableNextDay.addEventListener('click', ()=>{ selectedDate.setDate(selectedDate.g
 drawerClientsBtn.addEventListener('click', ()=>{ clientsView.style.display=''; procsView.style.display='none'; drawerContent.style.display=''; drawerContentBackdrop.style.display='block'; refreshClientsTable(); refreshClientOptions(); });
 drawerProcsBtn.addEventListener('click', ()=>{ procsView.style.display=''; clientsView.style.display='none'; drawerContent.style.display=''; drawerContentBackdrop.style.display='block'; refreshProcsTable(); refreshProcedureOptions(); });
 drawerReportBtn.addEventListener('click', ()=>{ window.location.href = 'tabela.html'; });
+drawerSettingsBtn.addEventListener('click', openSettingsModal);
 drawerContentBackdrop.addEventListener('click', ()=>{ drawerContent.style.display='none'; drawerContentBackdrop.style.display='none'; });
 
 function applyCollapseState(){
@@ -715,3 +940,4 @@ async function init(){
   }
 }
 init();
+
