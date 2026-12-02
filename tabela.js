@@ -1,21 +1,60 @@
 /**
- * tabela.js — Dashboard de Relatórios conectado ao Supabase (REST Nativo)
+ * tabela.js — Dashboard de Relatórios protegido por Token JWT do Supabase
  */
 
-const SUPABASE_URL = 'https://rxvyviobnjhxxgdqrsnj.supabase.co';
-const SUPABASE_KEY = 'sb_publishable_mBRRtDwsUCKJl8DLJmz_3g_bnz492DF'; // <-- Cole sua chave sb_publishable_... aqui
+const SUPABASE_URL = 'https://supabase.co';
+const SUPABASE_KEY = 'COLE_SUA_SUPABASE_PUBLISHABLE_KEY_AQUI'; // <-- Cole sua chave sb_publishable_... aqui
+const AUTH_STORAGE_KEY = 'ajullya_auth_session_v1';
+
+const auth = {
+  getSession() {
+    try { return JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) || 'null'); } catch (e) { return null; }
+  },
+  saveSession(data) {
+    const expiresAt = Date.now() + ((data.expires_in || 3600) - 60) * 1000;
+    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({
+      access_token: data.access_token,
+      refresh_token: data.refresh_token,
+      expires_at: expiresAt,
+      user: data.user
+    }));
+  },
+  redirectLogin() {
+    localStorage.removeItem(AUTH_STORAGE_KEY);
+    window.location.href = 'index.html';
+  },
+  async getValidToken() {
+    const session = this.getSession();
+    if (!session) return null;
+    if (Date.now() < session.expires_at) return session.access_token;
+    try {
+      const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+        method: 'POST',
+        headers: { 'apikey': SUPABASE_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: session.refresh_token })
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      this.saveSession(data);
+      return data.access_token;
+    } catch (e) { return null; }
+  }
+};
 
 const db = {
   async select(table) {
+    const token = await auth.getValidToken();
+    if (!token) { auth.redirectLogin(); return { data: null, error: { message: 'Não autenticado' } }; }
     try {
       const res = await fetch(`${SUPABASE_URL}/rest/v1/${table}?select=*`, {
         method: 'GET',
         headers: {
           'apikey': SUPABASE_KEY,
-          'Authorization': `Bearer ${SUPABASE_KEY}`,
+          'Authorization': `Bearer ${token}`,
           'Content-Type': 'application/json'
         }
       });
+      if (res.status === 401) { auth.redirectLogin(); return { data: null, error: { message: 'Sessão expirada' } }; }
       if (!res.ok) {
         const errText = await res.text();
         return { data: null, error: { message: errText || res.statusText } };
@@ -32,7 +71,7 @@ const TabelaApp = (() => {
   let allTasks = [];
   let clientsMap = {};
   let procsMap = {};
-  let currentMode = 'day'; // 'day' | 'week' | 'month' | 'year' | 'range'
+  let currentMode = 'day';
   let lastFilteredItems = [];
 
   const pad = n => String(n).padStart(2, '0');
@@ -40,7 +79,6 @@ const TabelaApp = (() => {
   const formatDateBR = d => `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
   const formatTime = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 
-  // DOM Elements
   const chips = {
     day: document.getElementById('filterDay'),
     week: document.getElementById('filterWeek'),
@@ -72,10 +110,6 @@ const TabelaApp = (() => {
       db.select('procedures'),
       db.select('tasks')
     ]);
-
-    if (resClients.error) console.error('Erro clientes:', resClients.error);
-    if (resProcs.error) console.error('Erro procedimentos:', resProcs.error);
-    if (resTasks.error) console.error('Erro tarefas:', resTasks.error);
 
     clientsMap = {};
     (resClients.data || []).forEach(c => { clientsMap[c.id] = c; });
@@ -174,13 +208,9 @@ const TabelaApp = (() => {
     let countPending = 0;
 
     filtered.forEach(t => {
-      if (t.canceled) {
-        countCanceled++;
-      } else if (t.done) {
-        sumConcluded += t.price;
-      } else {
-        countPending++;
-      }
+      if (t.canceled) countCanceled++;
+      else if (t.done) sumConcluded += t.price;
+      else countPending++;
     });
 
     totalConcludedEl.textContent = formatCurrency(sumConcluded);
@@ -261,6 +291,12 @@ const TabelaApp = (() => {
   }
 
   async function init() {
+    const token = await auth.getValidToken();
+    if (!token) {
+      auth.redirectLogin();
+      return;
+    }
+
     const todayStr = new Date().toISOString().slice(0, 10);
     datePicker.value = todayStr;
     dateStart.value = todayStr;

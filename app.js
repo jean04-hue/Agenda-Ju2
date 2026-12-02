@@ -1,14 +1,70 @@
-/* app.js — Manicure (Completo) v4.1 Supabase REST Nativo (Zero Dependências) */
+/* app.js — Manicure v5 (Autenticação JWT + Supabase REST Nativo) */
 
 const SUPABASE_URL = 'https://rxvyviobnjhxxgdqrsnj.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_mBRRtDwsUCKJl8DLJmz_3g_bnz492DF'; // <-- Cole sua chave sb_publishable_... aqui
+const AUTH_STORAGE_KEY = 'ajullya_auth_session_v1';
 
-/* Cliente leve nativo usando fetch() direto na API REST do Supabase */
+/* Gerenciador de Autenticação e Token JWT */
+const auth = {
+  getSession() {
+    try { return JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) || 'null'); } catch (e) { return null; }
+  },
+  saveSession(data) {
+    const expiresAt = Date.now() + ((data.expires_in || 3600) - 60) * 1000;
+    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({
+      access_token: data.access_token,
+      refresh_token: data.refresh_token,
+      expires_at: expiresAt,
+      user: data.user
+    }));
+  },
+  logout() {
+    localStorage.removeItem(AUTH_STORAGE_KEY);
+    window.location.reload();
+  },
+  async login(email, password) {
+    const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=password`, {
+      method: 'POST',
+      headers: { 'apikey': SUPABASE_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error_description || data.msg || 'Falha no login');
+    this.saveSession(data);
+    return data;
+  },
+  async getValidToken() {
+    const session = this.getSession();
+    if (!session) return null;
+    if (Date.now() < session.expires_at) return session.access_token;
+
+    // Renova o token automaticamente usando refresh_token
+    try {
+      const res = await fetch(`${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+        method: 'POST',
+        headers: { 'apikey': SUPABASE_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: session.refresh_token })
+      });
+      if (!res.ok) { this.logout(); return null; }
+      const data = await res.json();
+      this.saveSession(data);
+      return data.access_token;
+    } catch (e) {
+      this.logout();
+      return null;
+    }
+  }
+};
+
+/* Cliente REST autenticado com Token JWT */
 const db = {
   async req(path, method = 'GET', body = null) {
+    const token = await auth.getValidToken();
+    if (!token) { auth.logout(); return { data: null, error: { message: 'Sessão expirada' } }; }
+
     const headers = {
       'apikey': SUPABASE_KEY,
-      'Authorization': `Bearer ${SUPABASE_KEY}`,
+      'Authorization': `Bearer ${token}`,
       'Content-Type': 'application/json',
       'Prefer': 'return=representation'
     };
@@ -16,6 +72,7 @@ const db = {
     if (body) opts.body = JSON.stringify(body);
     try {
       const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, opts);
+      if (res.status === 401) { auth.logout(); return { data: null, error: { message: 'Não autorizado' } }; }
       if (!res.ok) {
         const errText = await res.text();
         return { data: null, error: { message: errText || res.statusText } };
@@ -37,9 +94,7 @@ const TIMELINE_START_HOUR = 8;
 const TIMELINE_END_HOUR = 23;
 const PIXELS_PER_MIN = 1;
 
-/* Cache em memória */
 let cacheTasks = {};
-let cacheCanceled = [];
 let cacheClients = {};
 let cacheProcs = {};
 
@@ -62,10 +117,6 @@ async function syncAllFromSupabase() {
     db.select('tasks')
   ]);
 
-  if (resClients.error) console.error('Erro clientes:', resClients.error);
-  if (resProcs.error) console.error('Erro procedimentos:', resProcs.error);
-  if (resTasks.error) console.error('Erro tarefas:', resTasks.error);
-
   cacheClients = {};
   (resClients.data || []).forEach(c => { cacheClients[c.id] = c; });
 
@@ -75,8 +126,8 @@ async function syncAllFromSupabase() {
   });
 
   cacheTasks = {};
-  cacheCanceled = [];
   (resTasks.data || []).forEach(row => {
+    if (row.canceled) return;
     const t = {
       id: row.id,
       clientId: row.client_id,
@@ -85,17 +136,11 @@ async function syncAllFromSupabase() {
       durationMin: Number(row.duration_min),
       price: Number(row.price),
       done: Boolean(row.done),
-      canceled: Boolean(row.canceled),
-      cancelReason: row.cancel_reason || '',
-      canceledAt: row.canceled_at || null
+      canceled: false
     };
-    if (t.canceled) {
-      cacheCanceled.push(t);
-    } else {
-      const k = formatDateKey(new Date(t.startISO));
-      if (!cacheTasks[k]) cacheTasks[k] = [];
-      cacheTasks[k].push(t);
-    }
+    const k = formatDateKey(new Date(t.startISO));
+    if (!cacheTasks[k]) cacheTasks[k] = [];
+    cacheTasks[k].push(t);
   });
 }
 
@@ -104,6 +149,14 @@ function loadClients(){ return cacheClients; }
 function loadProcs(){ return cacheProcs; }
 
 /* DOM */
+const loginOverlay = document.getElementById('loginOverlay');
+const appContainer = document.getElementById('app');
+const loginForm = document.getElementById('loginForm');
+const loginEmail = document.getElementById('loginEmail');
+const loginPassword = document.getElementById('loginPassword');
+const loginError = document.getElementById('loginError');
+const btnLoginSubmit = document.getElementById('btnLoginSubmit');
+
 const monthLabel = document.getElementById('monthLabel');
 const daysGrid = document.getElementById('daysGrid');
 const calendarCard = document.getElementById('calendarCard');
@@ -137,6 +190,7 @@ const tableNextDay = document.getElementById('tableNextDay');
 const drawerClientsBtn = document.getElementById('drawer-clients-btn');
 const drawerProcsBtn = document.getElementById('drawer-procs-btn');
 const drawerReportBtn = document.getElementById('drawer-report-btn');
+const drawerLogoutBtn = document.getElementById('drawer-logout-btn');
 
 const drawerContentBackdrop = document.getElementById('drawerContentBackdrop');
 const drawerContent = document.getElementById('drawerContent');
@@ -158,31 +212,32 @@ const deleteBackdrop = document.getElementById('deleteBackdrop');
 const inputCancelReason = document.getElementById('inputCancelReason');
 const btnConfirmDelete = document.getElementById('btnConfirmDelete');
 
-const reportBackdrop = document.getElementById('reportBackdrop');
-const reportTotal = document.getElementById('reportTotal');
-const reportList = document.getElementById('reportList');
-const reportTotalBox = document.getElementById('reportTotalBox');
-
-const rfDay = document.getElementById('rf-day');
-const rfWeek = document.getElementById('rf-week');
-const rfMonth = document.getElementById('rf-month');
-const rfYear = document.getElementById('rf-year');
-const rfRange = document.getElementById('rf-range');
-const fcDay = document.getElementById('fc-day');
-const fcWeek = document.getElementById('fc-week');
-const fcMonth = document.getElementById('fc-month');
-const fcYear = document.getElementById('fc-year');
-const fcRange = document.getElementById('fc-range');
-
-const reportDay = document.getElementById('reportDay');
-const reportWeek = document.getElementById('reportWeek');
-const monthListEl = document.getElementById('monthList');
-const yearListEl = document.getElementById('yearList');
-const reportFrom = document.getElementById('reportFrom');
-const reportTo = document.getElementById('reportTo');
-
 const restNotice = document.getElementById('restNotice');
 const noticeClose = document.getElementById('noticeClose');
+
+/* Evento de Login */
+loginForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  loginError.style.display = 'none';
+  btnLoginSubmit.disabled = true;
+  btnLoginSubmit.textContent = 'Entrando...';
+  try {
+    await auth.login(loginEmail.value.trim(), loginPassword.value);
+    loginOverlay.style.display = 'none';
+    appContainer.style.display = 'flex';
+    await startApp();
+  } catch (err) {
+    loginError.textContent = err.message || 'E-mail ou senha inválidos.';
+    loginError.style.display = 'block';
+  } finally {
+    btnLoginSubmit.disabled = false;
+    btnLoginSubmit.textContent = 'Entrar';
+  }
+});
+
+drawerLogoutBtn.addEventListener('click', () => {
+  if (confirm('Deseja sair da conta?')) auth.logout();
+});
 
 /* state */
 let currentDate = new Date();
@@ -191,7 +246,6 @@ let collapsed = false;
 let editingTaskMeta = null;
 let taskToDelete = null;
 
-/* durations */
 function buildDurationOptions(sel){
   sel.innerHTML = '';
   for(let m=15;m<=12*60;m+=15){
@@ -201,7 +255,6 @@ function buildDurationOptions(sel){
 buildDurationOptions(selectDuration);
 buildDurationOptions(procDuration);
 
-/* seed inicial caso o banco esteja vazio */
 async function seedIfEmpty(){
   if(Object.keys(cacheClients).length === 0){
     const c1 = { id:'c1', name:'Maria', phone:'(11)99999-0001' };
@@ -212,14 +265,10 @@ async function seedIfEmpty(){
     const p1 = { id:'p1', name:'Alongamento em Gel', price:120.00, duration:90 };
     const p2 = { id:'p2', name:'Manicure', price:50.00, duration:60 };
     const { error } = await db.insert('procedures', [p1, p2]);
-    if(!error) {
-      cacheProcs['p1'] = p1;
-      cacheProcs['p2'] = p2;
-    }
+    if(!error) { cacheProcs['p1'] = p1; cacheProcs['p2'] = p2; }
   }
 }
 
-/* refresh selects */
 function refreshClientOptions(){
   const clients = loadClients(); selectClient.innerHTML=''; const empty = document.createElement('option'); empty.value=''; empty.textContent='-- selecione cliente --'; selectClient.appendChild(empty);
   Object.values(clients).forEach(c=>{ const o=document.createElement('option'); o.value=c.id; o.textContent = `${c.name}${c.phone? ' ('+c.phone+')':''}`; selectClient.appendChild(o); });
@@ -296,7 +345,6 @@ function refreshProcsTable(){
   });
 }
 
-/* add client/proc */
 btnAddClient.addEventListener('click', async ()=>{
   const name=(clientName.value||'').trim(); if(!name){ alert('Nome obrigatório'); return; }
   const phone=(clientPhone.value||'').trim();
@@ -326,7 +374,6 @@ btnAddProc.addEventListener('click', async ()=>{
   refreshProcedureOptions(); refreshProcsTable();
 });
 
-/* calendar rendering w/ dots */
 function startOfMonth(d){ return new Date(d.getFullYear(), d.getMonth(), 1); }
 function endOfMonth(d){ return new Date(d.getFullYear(), d.getMonth()+1, 0); }
 
@@ -362,7 +409,6 @@ function renderCalendar(){
   for(let i=1;i<=remainder;i++){ const d=document.createElement('div'); d.className='day out'; d.textContent=String(i); daysGrid.appendChild(d); }
 }
 
-/* tasks list for selected day */
 function renderTasksForSelectedDay(){
   const tasks = loadTasks(); const key = formatDateKey(selectedDate); const list = tasks[key] || [];
   const clients = loadClients(); const procs = loadProcs();
@@ -393,7 +439,6 @@ function renderTasksForSelectedDay(){
   });
 }
 
-/* modal open/close */
 function openModalForCreate(date = selectedDate, timeStr = ''){
   editingTaskMeta = { mode:'create', dateKey: formatDateKey(date), id:null };
   modalTitle.textContent = 'Nova tarefa';
@@ -424,13 +469,11 @@ selectProcedure.addEventListener('change', ()=>{
   const p = loadProcs()[pid]; if(p){ selectDuration.value = String(p.duration); inputPrice.value = Number(p.price).toFixed(2); }
 });
 
-/* validation: no start at/after 23:00 */
 function isStartAllowed(dt){
   if(dt.getHours() >= TIMELINE_END_HOUR) return false;
   return true;
 }
 
-/* save with overlap detection -> Supabase */
 btnSave.addEventListener('click', async ()=>{
   const clientId = selectClient.value; const procId = selectProcedure.value; const startVal = inputStart.value; const durationMin = Number(selectDuration.value); const price = Number(inputPrice.value) || 0;
   if(!clientId){ alert('Selecione um cliente'); return; } if(!procId){ alert('Selecione um procedimento'); return; } if(!startVal){ alert('Escolha data/hora de início'); return; }
@@ -487,7 +530,6 @@ btnSave.addEventListener('click', async ()=>{
   renderTasksForSelectedDay(); renderCalendar(); renderDayTableIfOpen();
 });
 
-/* overlap detection */
 function detectOverlapForTask(task, editingMeta){
   const start = new Date(task.startISO); const end = addMinutes(start, task.durationMin);
   const tasks = loadTasks();
@@ -506,7 +548,6 @@ function detectOverlapForTask(task, editingMeta){
   return conflicts;
 }
 
-/* toggle done -> Supabase */
 async function toggleDone(task){
   const key = formatDateKey(new Date(task.startISO));
   const list = cacheTasks[key] || [];
@@ -520,7 +561,6 @@ async function toggleDone(task){
   }
 }
 
-/* delete with reason -> Supabase */
 function openDeleteModal(task){ taskToDelete = task; inputCancelReason.value=''; deleteBackdrop.style.display='flex'; }
 function closeDeleteModal(){ deleteBackdrop.style.display='none'; taskToDelete=null; }
 btnConfirmDelete.addEventListener('click', async ()=>{
@@ -542,16 +582,13 @@ btnConfirmDelete.addEventListener('click', async ()=>{
   const list = cacheTasks[key] || [];
   const idx = list.findIndex(t=>t.id===taskToDelete.id);
   if(idx>=0){
-    const t = list.splice(idx,1)[0];
-    t.canceled = true; t.cancelReason = reason; t.canceledAt = canceledAt;
-    cacheCanceled.push(t);
+    list.splice(idx,1);
     if(list.length === 0) delete cacheTasks[key];
   }
   closeDeleteModal(); renderTasksForSelectedDay(); renderDayTableIfOpen(); renderCalendar();
 });
 noticeClose.addEventListener('click', ()=>{ restNotice.style.display='none'; });
 
-/* timeline render */
 function renderDayTableForSelected(){
   tableDayLabel.textContent = selectedDate.toLocaleDateString(locale, { weekday:'long', day:'2-digit', month:'long' });
   const totalMinutes = (TIMELINE_END_HOUR - TIMELINE_START_HOUR) * 60;
@@ -625,7 +662,6 @@ function renderDayTableForSelected(){
 
 function renderDayTableIfOpen(){ if(tableView.style.display !== 'none') renderDayTableForSelected(); }
 
-/* UI wiring */
 document.getElementById('nav-prev').addEventListener('click', ()=>{ currentDate = new Date(currentDate.getFullYear(), currentDate.getMonth()-1, 1); renderCalendar(); });
 document.getElementById('nav-next').addEventListener('click', ()=>{ currentDate = new Date(currentDate.getFullYear(), currentDate.getMonth()+1, 1); renderCalendar(); });
 btnCollapse.addEventListener('click', ()=>{ collapsed = !collapsed; applyCollapseState(); });
@@ -646,7 +682,6 @@ drawerProcsBtn.addEventListener('click', ()=>{ procsView.style.display=''; clien
 drawerReportBtn.addEventListener('click', ()=>{ window.location.href = 'tabela.html'; });
 drawerContentBackdrop.addEventListener('click', ()=>{ drawerContent.style.display='none'; drawerContentBackdrop.style.display='none'; });
 
-/* apply collapse */
 function applyCollapseState(){
   const wrapper = daysGrid;
   const all = Array.from(wrapper.children);
@@ -660,139 +695,23 @@ function applyCollapseState(){
   calendarCard.classList.add('collapsed');
 }
 
-/* Report UI */
-const months = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
-function populateMonthList(){
-  monthListEl.innerHTML = '';
-  months.forEach((m,idx)=>{
-    const div = document.createElement('div'); div.style.padding='6px'; div.style.cursor='pointer'; div.textContent = m + ' ' + (new Date().getFullYear());
-    div.addEventListener('click', ()=>{
-      reportMonthSelected = { year: new Date().getFullYear(), month: idx+1 };
-      Array.from(monthListEl.children).forEach(c=>c.style.background='transparent');
-      div.style.background = 'rgba(95,140,240,0.06)';
-    });
-    monthListEl.appendChild(div);
-  });
-}
-function populateYearList(){
-  yearListEl.innerHTML = '';
-  const thisYear = new Date().getFullYear();
-  for(let y = thisYear - 5; y <= thisYear + 2; y++){
-    const div = document.createElement('div'); div.style.padding='6px'; div.style.cursor='pointer'; div.textContent = String(y);
-    div.addEventListener('click', ()=>{ reportYearSelected = Number(div.textContent); Array.from(yearListEl.children).forEach(c=>c.style.background='transparent'); div.style.background='rgba(95,140,240,0.06)'; });
-    yearListEl.appendChild(div);
-  }
-}
-
-let reportMonthSelected = null;
-let reportYearSelected = null;
-
-function openReportModal(){
-  reportBackdrop.style.display = 'flex';
-  rfDay.checked = true; fcDay.style.display='block'; fcWeek.style.display='none'; fcMonth.style.display='none'; fcYear.style.display='none'; fcRange.style.display='none';
-  reportList.innerHTML = ''; reportTotal.textContent = 'R$ 0,00'; reportTotalBox.innerHTML = '';
-  populateMonthList(); populateYearList(); reportMonthSelected = null; reportYearSelected = null;
-}
-function closeReportModal(){ reportBackdrop.style.display='none'; }
-
-[rfDay, rfWeek, rfMonth, rfYear, rfRange].forEach(radio=>{
-  radio.addEventListener('change', ()=>{
-    fcDay.style.display='none'; fcWeek.style.display='none'; fcMonth.style.display='none'; fcYear.style.display='none'; fcRange.style.display='none';
-    if(rfDay.checked) fcDay.style.display='block';
-    if(rfWeek.checked) fcWeek.style.display='block';
-    if(rfMonth.checked) fcMonth.style.display='block';
-    if(rfYear.checked) fcYear.style.display='block';
-    if(rfRange.checked) fcRange.style.display='block';
-  });
-});
-
-/* generate report */
-function generateReport(){
-  const tasks = loadTasks();
-  const clients = loadClients();
-  const procs = loadProcs();
-  let fromDate, toDate;
-
-  if(rfDay.checked){
-    if(!reportDay.value){ alert('Escolha um dia'); return; }
-    fromDate = new Date(reportDay.value + 'T00:00:00'); toDate = new Date(reportDay.value + 'T00:00:00');
-  } else if(rfWeek.checked){
-    if(!reportWeek.value){ alert('Escolha uma data'); return; }
-    const d = new Date(reportWeek.value + 'T00:00:00');
-    const dow = d.getDay();
-    const sunday = new Date(d); sunday.setDate(d.getDate() - dow);
-    fromDate = new Date(sunday.getFullYear(), sunday.getMonth(), sunday.getDate());
-    toDate = new Date(fromDate); toDate.setDate(toDate.getDate() + 6);
-  } else if(rfMonth.checked){
-    if(!reportMonthSelected){ alert('Escolha um mês na lista'); return; }
-    const y = reportMonthSelected.year; const m = reportMonthSelected.month;
-    fromDate = new Date(y, m-1, 1); toDate = new Date(y, m, 0);
-  } else if(rfYear.checked){
-    if(!reportYearSelected){ alert('Escolha um ano na lista'); return; }
-    const y = reportYearSelected;
-    fromDate = new Date(y,0,1); toDate = new Date(y,11,31);
-  } else if(rfRange.checked){
-    if(!reportFrom.value || !reportTo.value){ alert('Escolha intervalo'); return; }
-    fromDate = new Date(reportFrom.value + 'T00:00:00'); toDate = new Date(reportTo.value + 'T00:00:00');
-  } else { alert('Escolha um filtro'); return; }
-
-  const canceledByDate = {};
-  cacheCanceled.forEach(t => {
-    const k = formatDateKey(new Date(t.startISO));
-    if(!canceledByDate[k]) canceledByDate[k] = [];
-    canceledByDate[k].push(t);
-  });
-
-  const results = []; let total = 0;
-  let cur = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate());
-  while(cur <= toDate){
-    const k = formatDateKey(cur);
-    const dayActive = Array.isArray(tasks[k]) ? tasks[k] : [];
-    const dayCanceled = Array.isArray(canceledByDate[k]) ? canceledByDate[k] : [];
-    
-    [...dayActive, ...dayCanceled].forEach(t=>{
-      const clientName = (clients[t.clientId]||{}).name || '';
-      const procName = (procs[t.procId]||{}).name || '';
-      const item = Object.assign({}, t, { dateKey: k, clientName, procName });
-      results.push(item);
-      if(t.done && !t.canceled) total += Number(t.price) || 0;
-    });
-    cur.setDate(cur.getDate() + 1);
-  }
-
-  results.sort((a,b)=> new Date(a.startISO) - new Date(b.startISO));
-
-  reportTotal.textContent = `R$ ${Number(total).toFixed(2)}`;
-  reportList.innerHTML = ''; reportTotalBox.innerHTML = '';
-
-  if(results.length === 0){ reportList.textContent = 'Nenhum registro para esse período.'; return; }
-
-  const wrap = document.createElement('div'); wrap.className = 'report-list';
-  results.forEach(r=>{
-    const row = document.createElement('div'); row.className = 'report-item';
-    const cell = document.createElement('div'); cell.className = 'report-item-cell ' + (r.canceled ? 'cancelled' : (r.done ? 'done' : ''));
-    const left = document.createElement('div'); left.style.flex = '1';
-    left.innerHTML = `<div style="font-weight:700">${r.procName} - ${r.clientName}</div><div class="small">${r.dateKey} ${toTimeLabel(new Date(r.startISO))}</div>${r.canceled? `<div class="small">Motivo: ${r.cancelReason || ''}</div>` : ''}`;
-    const right = document.createElement('div'); right.style.minWidth='80px'; right.style.textAlign='right'; right.style.fontWeight='800'; right.textContent = (r.done && !r.canceled) ? formatCurrency(r.price) : '-';
-    cell.appendChild(left);
-    row.appendChild(cell); row.appendChild(right);
-    wrap.appendChild(row);
-  });
-  reportList.appendChild(wrap);
-
-  const sep = document.createElement('div'); sep.style.height='1px'; sep.style.background='#eef2f7'; sep.style.marginTop='8px';
-  const totalBox = document.createElement('div'); totalBox.className = 'report-total'; totalBox.textContent = `Total (somente realizados): R$ ${Number(total).toFixed(2)}`;
-  reportTotalBox.appendChild(sep); reportTotalBox.appendChild(totalBox);
-}
-
-/* init assíncrono */
-async function init(){
+async function startApp(){
   await syncAllFromSupabase();
   await seedIfEmpty();
   refreshClientOptions(); refreshProcedureOptions(); refreshClientsTable(); refreshProcsTable();
   selectedDate = new Date(); currentDate = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1);
   renderCalendar(); renderTasksForSelectedDay(); renderDayTableIfOpen();
 }
-init();
 
-window.__manicure_app_v4 = { loadTasks, loadClients, loadProcs, syncAllFromSupabase, renderCalendar, renderDayTableForSelected };
+async function init(){
+  const token = await auth.getValidToken();
+  if (token) {
+    loginOverlay.style.display = 'none';
+    appContainer.style.display = 'flex';
+    await startApp();
+  } else {
+    loginOverlay.style.display = 'flex';
+    appContainer.style.display = 'none';
+  }
+}
+init();

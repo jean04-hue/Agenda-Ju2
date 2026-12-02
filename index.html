@@ -3,11 +3,52 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Agenda da Ajullya — v4</title>
+  <title>Agenda da Ajullya</title>
   <link rel="stylesheet" href="styles.css">
+  <style>
+    /* Tela de Login sobreposta */
+    .login-overlay {
+      position: fixed; inset: 0;
+      background: linear-gradient(180deg, #5f8cf0 0%, #4b74d9 100%);
+      display: flex; align-items: center; justify-content: center;
+      z-index: 9999; padding: 20px;
+    }
+    .login-card {
+      background: white; width: 100%; max-width: 360px;
+      border-radius: 18px; padding: 28px 24px;
+      box-shadow: 0 20px 50px rgba(9, 30, 66, 0.25);
+      text-align: center;
+    }
+    .login-card h2 { margin: 0 0 6px 0; color: #0c1723; font-size: 22px; }
+    .login-card p { margin: 0 0 20px 0; color: var(--muted); font-size: 14px; }
+    .login-card .field { text-align: left; }
+    .login-error { color: var(--danger); font-size: 13px; margin-top: 8px; display: none; font-weight: 600; }
+  </style>
 </head>
 <body>
-  <ediv class="app" id="app">
+
+  <!-- TELA DE LOGIN -->
+  <div id="loginOverlay" class="login-overlay">
+    <div class="login-card">
+      <div style="font-size:36px;margin-bottom:8px;">💅</div>
+      <h2>Agenda da Ajullya</h2>
+      <p>Entre com seu e-mail e senha para acessar</p>
+      <form id="loginForm">
+        <div class="field">
+          <label>E-mail</label>
+          <input id="loginEmail" type="email" required placeholder="seu@email.com" />
+        </div>
+        <div class="field">
+          <label>Senha</label>
+          <input id="loginPassword" type="password" required placeholder="••••••••" />
+        </div>
+        <div id="loginError" class="login-error">E-mail ou senha incorretos.</div>
+        <button type="submit" id="btnLoginSubmit" class="btn primary" style="width:100%;margin-top:14px;padding:12px;font-size:15px;">Entrar</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="app" id="app" style="display:none;">
     <!-- TOPBAR -->
     <div class="topbar">
       <div style="display:flex;align-items:center;gap:10px">
@@ -93,11 +134,11 @@
       <div class="drawer-list">
         <div class="drawer-item" id="drawer-clients-btn"><span class="drawer-icon">👥</span><div>Clientes</div></div>
         <div class="drawer-item" id="drawer-procs-btn"><span class="drawer-icon">💅</span><div>Procedimentos</div></div>
-        <div class="drawer-item" id="drawer-report-btn"><span class="drawer-icon">📊</span><div>Relatórios / Somas</div></div>
+        <div class="drawer-item" id="drawer-report-btn"><span class="drawer-icon">📊</span><div>Relatórios / Dashboard</div></div>
 
         <div style="height:12px;border-bottom:1px solid #eef2f8;margin:12px 6px"></div>
 
-        <div class="drawer-item"><span class="drawer-icon">⚙️</span><div>Configurações</div></div>
+        <div class="drawer-item" id="drawer-logout-btn" style="color:var(--danger);font-weight:700;"><span class="drawer-icon">🚪</span><div>Sair da Conta</div></div>
       </div>
     </aside>
 
@@ -163,50 +204,9 @@
       </div>
     </div>
 
-    <!-- Report modal (large) -->
-    <div id="reportBackdrop" class="modal-backdrop">
-      <div class="modal large-modal">
-        <h3 style="text-align:center;margin-bottom:6px">Relatório e Soma</h3>
-        <div style="display:flex;gap:14px">
-          <div style="width:300px;border-right:1px solid #eef2f7;padding-right:12px">
-            <div style="margin-bottom:8px;font-weight:700">Filtro</div>
-            <div class="radio-row"><input type="radio" name="reportFilter" value="day" id="rf-day"><label for="rf-day">Dia</label></div>
-            <div class="radio-row"><input type="radio" name="reportFilter" value="week" id="rf-week"><label for="rf-week">Semana</label></div>
-            <div class="radio-row"><input type="radio" name="reportFilter" value="month" id="rf-month"><label for="rf-month">Mês</label></div>
-            <div class="radio-row"><input type="radio" name="reportFilter" value="year" id="rf-year"><label for="rf-year">Ano</label></div>
-            <div class="radio-row"><input type="radio" name="reportFilter" value="range" id="rf-range"><label for="rf-range">Intervalo</label></div>
-
-            <div id="filterControls" style="margin-top:10px">
-              <div id="fc-day" style="display:none"><label>Escolha dia</label><input type="date" id="reportDay"></div>
-              <div id="fc-week" style="display:none"><label>Escolha data (será considerada a semana dessa data)</label><input type="date" id="reportWeek"></div>
-              <div id="fc-month" style="display:none"><label>Escolha mês</label>
-                <div id="monthList" style="max-height:200px;overflow:auto;border:1px solid #eef2f7;border-radius:6px;margin-top:6px;padding:6px"></div>
-              </div>
-              <div id="fc-year" style="display:none"><label>Escolha ano</label><div id="yearList" style="max-height:120px;overflow:auto;border:1px solid #eef2f7;border-radius:6px;margin-top:6px;padding:6px"></div></div>
-              <div id="fc-range" style="display:none"><label>De</label><input type="date" id="reportFrom"><label>Até</label><input type="date" id="reportTo"></div>
-            </div>
-
-            <div style="margin-top:12px">
-              <button class="btn ghost" onclick="closeReportModal()">Fechar</button>
-              <button class="btn primary" onclick="generateReport()">Gerar relatório</button>
-            </div>
-          </div>
-
-          <div style="flex:1;padding-left:14px;max-height:520px;overflow:auto;display:flex;flex-direction:column">
-            <div style="display:flex;justify-content:space-between;align-items:center">
-              <div style="font-weight:700">Lista das Tarefas</div>
-              <div style="font-weight:800">Total: <span id="reportTotal">R$ 0,00</span></div>
-            </div>
-            <div id="reportList" style="margin-top:10px;flex:1;overflow:auto"></div>
-            <div id="reportTotalBox" style="margin-top:8px"></div>
-          </div>
-        </div>
-      </div>
-    </div>
-
     <!-- Drawer content -->
     <div id="drawerContentBackdrop" class="modal-backdrop" style="background:transparent;display:none"></div>
-    <div id="drawerContent" style="display:none;position:fixed;right:12px;top:12px;bottom:12px;width:420px;z-index:140;overflow:auto">
+    <div id="drawerContent" style="display:none;position:fixed;right:12px;top:12px;bottom:12px;width:420px;max-width:92%;z-index:140;overflow:auto">
       <div id="clientsView" style="background:white;border-radius:12px;padding:12px;box-shadow:var(--shadow);display:none">
         <h3>Clientes</h3>
         <div style="display:flex;gap:8px;margin-bottom:8px">
@@ -234,7 +234,6 @@
 
   </div>
 
-  
   <script src="app.js"></script>
 </body>
 </html>
