@@ -706,7 +706,7 @@ btnSave.addEventListener('click', async ()=>{
 
    // Dispara e-mail automático de confirmação via Cloudflare Worker + Resend
   if (!isEdit) {
-    fetch('https://workers.dev', {
+    fetch('https://ajullya-mailer.neiderjean.workers.dev', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json'
