@@ -236,8 +236,10 @@ const procsView = document.getElementById('procsView');
 
 const clientName = document.getElementById('clientName');
 const clientPhone = document.getElementById('clientPhone');
+const clientEmail = document.getElementById('clientEmail');
 const btnAddClient = document.getElementById('btnAddClient');
 const clientsTable = document.getElementById('clientsTable');
+
 
 const procName = document.getElementById('procName');
 const procPrice = document.getElementById('procPrice');
@@ -461,7 +463,7 @@ function refreshClientsTable(){
   const wrap=document.createElement('div'); wrap.style.display='flex'; wrap.style.flexDirection='column'; wrap.style.gap='8px';
   list.forEach(c=>{
     const row=document.createElement('div'); row.style.display='flex'; row.style.justifyContent='space-between'; row.style.alignItems='center'; row.style.padding='8px'; row.style.borderBottom='1px solid #eef2f7';
-    row.innerHTML = `<div><strong>${c.name}</strong><div style="color:var(--muted);font-size:13px">${c.phone||''}</div></div>
+    row.innerHTML = `<div><strong>${c.name}</strong><div style="color:var(--muted);font-size:12px">${c.phone||''} ${c.email ? '• ' + c.email : ''}</div></div>
     <div style="display:flex;gap:8px"><button class="btn ghost" data-id="${c.id}" data-action="edit-client">Editar</button><button class="btn ghost" data-id="${c.id}" data-action="del-client">Apagar</button></div>`;
     wrap.appendChild(row);
   });
@@ -479,9 +481,10 @@ function refreshClientsTable(){
         const c = cacheClients[id];
         const newName = prompt('Nome', c.name);
         if(newName){
-          const newPhone = prompt('Telefone', c.phone) || c.phone;
-          await db.update('clients', id, { name: newName, phone: newPhone });
-          c.name = newName; c.phone = newPhone;
+          const newPhone = prompt('Telefone', c.phone || '') ?? c.phone;
+          const newEmail = prompt('E-mail', c.email || '') ?? c.email;
+          await db.update('clients', id, { name: newName, phone: newPhone, email: newEmail });
+          c.name = newName; c.phone = newPhone; c.email = newEmail;
           refreshClientOptions(); refreshClientsTable();
         }
       }
@@ -526,14 +529,15 @@ function refreshProcsTable(){
 btnAddClient.addEventListener('click', async ()=>{
   const name=(clientName.value||'').trim(); if(!name){ alert('Nome obrigatório'); return; }
   const phone=(clientPhone.value||'').trim();
+  const email=(clientEmail.value||'').trim();
   const id='c'+Date.now().toString(36);
-  const newClient = { id, name, phone };
+  const newClient = { id, name, phone, email };
   btnAddClient.disabled = true;
   const { error } = await db.insert('clients', newClient);
   btnAddClient.disabled = false;
   if(error){ alert('Erro ao salvar cliente: ' + error.message); return; }
   cacheClients[id] = newClient;
-  clientName.value=''; clientPhone.value='';
+  clientName.value=''; clientPhone.value=''; clientEmail.value='';
   refreshClientOptions(); refreshClientsTable();
 });
 
