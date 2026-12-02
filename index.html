@@ -2,11 +2,16 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <meta name="theme-color" content="#5f8cf0" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Agenda da Ajullya</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="stylesheet" href="styles.css">
   <style>
-    /* Tela de Login sobreposta */
     .login-overlay {
       position: fixed; inset: 0;
       background: linear-gradient(180deg, #5f8cf0 0%, #4b74d9 100%);
@@ -23,6 +28,42 @@
     .login-card p { margin: 0 0 20px 0; color: var(--muted); font-size: 14px; }
     .login-card .field { text-align: left; }
     .login-error { color: var(--danger); font-size: 13px; margin-top: 8px; display: none; font-weight: 600; }
+
+    /* Menu dropdown dos 3 pontinhos */
+    .more-menu {
+      position: absolute; top: 56px; right: 16px;
+      background: white; border-radius: 12px;
+      box-shadow: 0 12px 32px rgba(9,30,66,0.16);
+      padding: 6px; z-index: 150; display: none; min-width: 190px;
+      border: 1px solid #eef2f7;
+    }
+    .more-menu.open { display: block; }
+    .more-item {
+      padding: 10px 12px; border-radius: 8px; cursor: pointer;
+      font-size: 14px; font-weight: 600; color: #1e293b;
+      display: flex; align-items: center; gap: 10px;
+    }
+    .more-item:hover { background: #f1f6ff; color: var(--accent-600); }
+
+    /* Aba Eu (Perfil) */
+    .profile-card {
+      background: white; border-radius: 16px; padding: 20px;
+      margin: 12px; box-shadow: var(--shadow);
+    }
+    .profile-header {
+      display: flex; align-items: center; gap: 14px; margin-bottom: 18px;
+      padding-bottom: 16px; border-bottom: 1px solid #eef2f7;
+    }
+    .profile-avatar {
+      width: 56px; height: 56px; border-radius: 50%;
+      background: linear-gradient(135deg, var(--accent), var(--accent-600));
+      color: white; font-size: 24px; display: flex; align-items: center; justify-content: center;
+      font-weight: 800;
+    }
+    .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }
+    .stat-box { background: #f8fafc; padding: 12px; border-radius: 12px; border: 1px solid #eef2f7; }
+    .stat-box .lbl { font-size: 12px; color: var(--muted); }
+    .stat-box .val { font-size: 18px; font-weight: 800; color: #0f172a; margin-top: 4px; }
   </style>
 </head>
 <body>
@@ -68,10 +109,18 @@
         <button id="btn-collapse" class="icon-btn" title="Mostrar apenas a semana">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M7 9l5 5 5-5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
-        <button id="btn-more" class="icon-btn" title="Mais">
+        <button id="btn-more" class="icon-btn" title="Mais opções">
           <svg width="14" height="14" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/></svg>
         </button>
       </div>
+    </div>
+
+    <!-- MENU DOS 3 PONTINHOS -->
+    <div id="moreMenu" class="more-menu">
+      <div class="more-item" id="more-today">📅 Ir para Hoje</div>
+      <div class="more-item" id="more-sync">🔄 Sincronizar Banco</div>
+      <div class="more-item" id="more-install" style="display:none;">📲 Instalar Aplicativo</div>
+      <div class="more-item" id="more-report">📊 Abrir Relatórios</div>
     </div>
 
     <!-- CALENDAR CARD -->
@@ -85,9 +134,11 @@
     </div>
 
     <!-- MAIN VIEWS -->
-    <div id="mainViews">
+    <div id="mainViews" style="padding-bottom:84px;">
+      <!-- Aba Calendário -->
       <div id="tasksContainer" class="tasks" aria-live="polite"></div>
 
+      <!-- Aba Tabela do Dia -->
       <div id="tableView" style="display:none; padding:12px 18px;">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
           <div id="tableDayLabel" style="font-weight:700;color:#334155;"></div>
@@ -104,6 +155,44 @@
         <div id="timelineWrapper">
           <div id="timelineLabels" class="timeline-labels"></div>
           <div id="timelineGrid" class="timeline-grid"></div>
+        </div>
+      </div>
+
+      <!-- Aba Eu (Perfil) -->
+      <div id="meView" style="display:none;">
+        <div class="profile-card">
+          <div class="profile-header">
+            <div class="profile-avatar">💅</div>
+            <div>
+              <div id="profileStudioTitle" style="font-weight:800;font-size:18px;">Agenda da Ajullya</div>
+              <div id="profileUserEmail" style="color:var(--muted);font-size:13px;">—</div>
+            </div>
+          </div>
+
+          <div class="stat-grid">
+            <div class="stat-box">
+              <div class="lbl">Faturado no Mês</div>
+              <div class="val" id="meMonthTotal">R$ 0,00</div>
+            </div>
+            <div class="stat-box">
+              <div class="lbl">Atendimentos (Mês)</div>
+              <div class="val" id="meMonthCount">0</div>
+            </div>
+            <div class="stat-box">
+              <div class="lbl">Clientes Cadastrados</div>
+              <div class="val" id="meClientsCount">0</div>
+            </div>
+            <div class="stat-box">
+              <div class="lbl">Expediente</div>
+              <div class="val" id="meHoursLabel">08:00 - 23:00</div>
+            </div>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <button class="btn primary" id="meBtnInstall" style="width:100%;display:none;">📲 Instalar App no Celular</button>
+            <button class="btn ghost" id="meBtnSettings" style="width:100%;color:#1e293b;">⚙️ Configurar Horários</button>
+            <button class="btn ghost" id="meBtnLogout" style="width:100%;color:var(--danger);">🚪 Sair da Conta</button>
+          </div>
         </div>
       </div>
     </div>
@@ -130,7 +219,7 @@
     <!-- Drawer -->
     <div id="drawerBackdrop" class="drawer-backdrop"></div>
     <aside id="drawer" class="drawer" aria-hidden="true">
-      <div class="header">Agenda da Ajullya</div>
+      <div class="header" id="drawerStudioHeader">Agenda da Ajullya</div>
       <div class="drawer-list">
         <div class="drawer-item" id="drawer-clients-btn"><span class="drawer-icon">👥</span><div>Clientes</div></div>
         <div class="drawer-item" id="drawer-procs-btn"><span class="drawer-icon">💅</span><div>Procedimentos</div></div>
@@ -138,6 +227,7 @@
 
         <div style="height:12px;border-bottom:1px solid #eef2f8;margin:12px 6px"></div>
 
+        <div class="drawer-item" id="drawer-settings-btn"><span class="drawer-icon">⚙️</span><div>Configurações</div></div>
         <div class="drawer-item" id="drawer-logout-btn" style="color:var(--danger);font-weight:700;"><span class="drawer-icon">🚪</span><div>Sair da Conta</div></div>
       </div>
     </aside>
@@ -180,11 +270,46 @@
       </div>
     </div>
 
+    <!-- Modal Configurações -->
+    <div id="settingsBackdrop" class="modal-backdrop">
+      <div class="modal">
+        <h3>⚙️ Configurações da Agenda</h3>
+        <div class="field">
+          <label>Nome do Estúdio / Cabeçalho</label>
+          <input id="cfgStudioName" placeholder="Agenda da Ajullya" />
+        </div>
+        <div style="display:flex;gap:10px;">
+          <div class="field" style="flex:1;">
+            <label>Início do Expediente (Hora)</label>
+            <select id="cfgStartHour"></select>
+          </div>
+          <div class="field" style="flex:1;">
+            <label>Fim do Expediente (Hora)</label>
+            <select id="cfgEndHour"></select>
+          </div>
+        </div>
+        <div class="field">
+          <label>Intervalo entre clientes (limpeza)</label>
+          <select id="cfgBufferMin">
+            <option value="0">Sem intervalo (0 min)</option>
+            <option value="10">10 minutos</option>
+            <option value="15">15 minutos</option>
+            <option value="20">20 minutos</option>
+            <option value="30">30 minutos</option>
+          </select>
+        </div>
+        <div class="modal-actions">
+          <button class="btn ghost" id="btnCancelSettings">Cancelar</button>
+          <button class="btn primary" id="btnSaveSettings">Salvar Configurações</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Notice: hora de repouso -->
     <div id="restNotice" class="notice-backdrop" style="display:none">
       <div class="notice">
-        <h4>Hora de repouso, o dia foi longo</h4>
-        <p>Não é permitido iniciar um procedimento às 23:00 ou mais tarde — escolha outro horário.</p>
+        <h4>Fora do horário de expediente</h4>
+        <p id="restNoticeText">Não é permitido iniciar um procedimento neste horário — escolha outro.</p>
         <div style="text-align:right;margin-top:10px"><button class="btn primary" id="noticeClose">Ok</button></div>
       </div>
     </div>
@@ -204,7 +329,7 @@
       </div>
     </div>
 
-    <!-- Drawer content -->
+    <!-- Drawer content (Clientes e Procedimentos) -->
     <div id="drawerContentBackdrop" class="modal-backdrop" style="background:transparent;display:none"></div>
     <div id="drawerContent" style="display:none;position:fixed;right:12px;top:12px;bottom:12px;width:420px;max-width:92%;z-index:140;overflow:auto">
       <div id="clientsView" style="background:white;border-radius:12px;padding:12px;box-shadow:var(--shadow);display:none">
