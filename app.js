@@ -704,20 +704,17 @@ btnSave.addEventListener('click', async ()=>{
   btnSave.disabled = false;
   if(error){ alert('Erro ao salvar agendamento: ' + error.message); return; }
 
-  // Dispara e-mail automático de confirmação via Supabase Edge Function
+   // Dispara e-mail automático de confirmação via Cloudflare Worker + Resend
   if (!isEdit) {
-    auth.getValidToken().then(token => {
-      fetch(`${SUPABASE_URL}/functions/v1/notify-email`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'apikey': SUPABASE_KEY,
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify({ event_type: 'CREATED', record: dbRow })
-      }).catch(err => console.warn('Aviso e-mail:', err));
-    });
+    fetch('https://workers.dev', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ event_type: 'CREATED', record: dbRow })
+    }).catch(err => console.warn('Aviso e-mail:', err));
   }
+
 
   const key = formatDateKey(startDT);
   if (!Array.isArray(cacheTasks[key])) cacheTasks[key] = [];
