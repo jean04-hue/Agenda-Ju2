@@ -705,6 +705,22 @@ btnSave.addEventListener('click', async ()=>{
   btnSave.disabled = false;
   if(error){ alert('Erro ao salvar agendamento: ' + error.message); return; }
 
+    // Dispara e-mail automático de confirmação via Supabase Edge Function
+  if (!isEdit) {
+    auth.getValidToken().then(token => {
+      fetch(`${SUPABASE_URL}/functions/v1/notify-email`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'apikey': SUPABASE_KEY,
+          'Authorization': `Bearer ${token}`
+        },
+        body: JSON.stringify({ event_type: 'CREATED', record: dbRow })
+      }).catch(err => console.warn('Aviso e-mail:', err));
+    });
+  }
+
+
   const key = formatDateKey(startDT);
   if(!cacheTasks[key]) cacheTasks[key] = [];
   if(isEdit){
