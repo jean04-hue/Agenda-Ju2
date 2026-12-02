@@ -1,11 +1,36 @@
-/* app.js — Manicure (Completo) v4 Supabase Cloud
-   - Conectado ao banco PostgreSQL no Supabase
-   - Sincroniza clientes, procedimentos, agendamentos e cancelamentos na nuvem
-*/
+/* app.js — Manicure (Completo) v4.1 Supabase REST Nativo (Zero Dependências) */
 
 const SUPABASE_URL = 'https://rxvyviobnjhxxgdqrsnj.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_mBRRtDwsUCKJl8DLJmz_3g_bnz492DF'; // <-- Cole sua chave sb_publishable_... aqui
-const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+/* Cliente leve nativo usando fetch() direto na API REST do Supabase */
+const db = {
+  async req(path, method = 'GET', body = null) {
+    const headers = {
+      'apikey': SUPABASE_KEY,
+      'Authorization': `Bearer ${SUPABASE_KEY}`,
+      'Content-Type': 'application/json',
+      'Prefer': 'return=representation'
+    };
+    const opts = { method, headers };
+    if (body) opts.body = JSON.stringify(body);
+    try {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, opts);
+      if (!res.ok) {
+        const errText = await res.text();
+        return { data: null, error: { message: errText || res.statusText } };
+      }
+      const data = await res.json();
+      return { data, error: null };
+    } catch (e) {
+      return { data: null, error: { message: e.message } };
+    }
+  },
+  select(table) { return this.req(`${table}?select=*`, 'GET'); },
+  insert(table, row) { return this.req(table, 'POST', row); },
+  update(table, id, fields) { return this.req(`${table}?id=eq.${encodeURIComponent(id)}`, 'PATCH', fields); },
+  remove(table, id) { return this.req(`${table}?id=eq.${encodeURIComponent(id)}`, 'DELETE'); }
+};
 
 const locale = 'pt-BR';
 const TIMELINE_START_HOUR = 8;
@@ -32,9 +57,9 @@ function toTimeLabel(d){ return `${pad(d.getHours())}:${pad(d.getMinutes())}`; }
 /* Sincronização com Supabase */
 async function syncAllFromSupabase() {
   const [resClients, resProcs, resTasks] = await Promise.all([
-    db.from('clients').select('*'),
-    db.from('procedures').select('*'),
-    db.from('tasks').select('*')
+    db.select('clients'),
+    db.select('procedures'),
+    db.select('tasks')
   ]);
 
   if (resClients.error) console.error('Erro clientes:', resClients.error);
@@ -180,15 +205,17 @@ buildDurationOptions(procDuration);
 async function seedIfEmpty(){
   if(Object.keys(cacheClients).length === 0){
     const c1 = { id:'c1', name:'Maria', phone:'(11)99999-0001' };
-    await db.from('clients').insert(c1);
-    cacheClients['c1'] = c1;
+    const { error } = await db.insert('clients', c1);
+    if(!error) cacheClients['c1'] = c1;
   }
   if(Object.keys(cacheProcs).length === 0){
     const p1 = { id:'p1', name:'Alongamento em Gel', price:120.00, duration:90 };
     const p2 = { id:'p2', name:'Manicure', price:50.00, duration:60 };
-    await db.from('procedures').insert([p1, p2]);
-    cacheProcs['p1'] = p1;
-    cacheProcs['p2'] = p2;
+    const { error } = await db.insert('procedures', [p1, p2]);
+    if(!error) {
+      cacheProcs['p1'] = p1;
+      cacheProcs['p2'] = p2;
+    }
   }
 }
 
@@ -217,7 +244,7 @@ function refreshClientsTable(){
       const id=b.dataset.id, act=b.dataset.action;
       if(act==='del-client'){
         if(confirm('Remover cliente?')){
-          await db.from('clients').delete().eq('id', id);
+          await db.remove('clients', id);
           delete cacheClients[id];
           refreshClientOptions(); refreshClientsTable();
         }
@@ -226,7 +253,7 @@ function refreshClientsTable(){
         const newName = prompt('Nome', c.name);
         if(newName){
           const newPhone = prompt('Telefone', c.phone) || c.phone;
-          await db.from('clients').update({ name: newName, phone: newPhone }).eq('id', id);
+          await db.update('clients', id, { name: newName, phone: newPhone });
           c.name = newName; c.phone = newPhone;
           refreshClientOptions(); refreshClientsTable();
         }
@@ -250,7 +277,7 @@ function refreshProcsTable(){
       const id=b.dataset.id, act=b.dataset.action;
       if(act==='del-proc'){
         if(confirm('Remover procedimento?')){
-          await db.from('procedures').delete().eq('id', id);
+          await db.remove('procedures', id);
           delete cacheProcs[id];
           refreshProcedureOptions(); refreshProcsTable();
         }
@@ -260,7 +287,7 @@ function refreshProcsTable(){
         if(newName){
           const newPrice = Number(prompt('Preço', p.price) || p.price);
           const newDur = Number(prompt('Duração em minutos', p.duration) || p.duration);
-          await db.from('procedures').update({ name: newName, price: newPrice, duration: newDur }).eq('id', id);
+          await db.update('procedures', id, { name: newName, price: newPrice, duration: newDur });
           p.name = newName; p.price = newPrice; p.duration = newDur;
           refreshProcedureOptions(); refreshProcsTable();
         }
@@ -276,7 +303,7 @@ btnAddClient.addEventListener('click', async ()=>{
   const id='c'+Date.now().toString(36);
   const newClient = { id, name, phone };
   btnAddClient.disabled = true;
-  const { error } = await db.from('clients').insert(newClient);
+  const { error } = await db.insert('clients', newClient);
   btnAddClient.disabled = false;
   if(error){ alert('Erro ao salvar cliente: ' + error.message); return; }
   cacheClients[id] = newClient;
@@ -291,7 +318,7 @@ btnAddProc.addEventListener('click', async ()=>{
   const id='p'+Date.now().toString(36);
   const newProc = { id, name, price, duration };
   btnAddProc.disabled = true;
-  const { error } = await db.from('procedures').insert(newProc);
+  const { error } = await db.insert('procedures', newProc);
   btnAddProc.disabled = false;
   if(error){ alert('Erro ao salvar procedimento: ' + error.message); return; }
   cacheProcs[id] = newProc;
@@ -439,8 +466,8 @@ btnSave.addEventListener('click', async ()=>{
   };
 
   const { error } = isEdit
-    ? await db.from('tasks').update(dbRow).eq('id', taskId)
-    : await db.from('tasks').insert(dbRow);
+    ? await db.update('tasks', taskId, dbRow)
+    : await db.insert('tasks', dbRow);
 
   btnSave.disabled = false;
   if(error){ alert('Erro ao salvar agendamento: ' + error.message); return; }
@@ -486,7 +513,7 @@ async function toggleDone(task){
   const idx = list.findIndex(t=>t.id===task.id);
   if(idx>=0){
     const newDone = !list[idx].done;
-    const { error } = await db.from('tasks').update({ done: newDone }).eq('id', task.id);
+    const { error } = await db.update('tasks', task.id, { done: newDone });
     if(error){ alert('Erro ao atualizar status: ' + error.message); return; }
     list[idx].done = newDone;
     renderTasksForSelectedDay(); renderDayTableIfOpen(); renderCalendar();
@@ -502,11 +529,11 @@ btnConfirmDelete.addEventListener('click', async ()=>{
   const canceledAt = new Date().toISOString();
 
   btnConfirmDelete.disabled = true;
-  const { error } = await db.from('tasks').update({
+  const { error } = await db.update('tasks', taskToDelete.id, {
     canceled: true,
     cancel_reason: reason,
     canceled_at: canceledAt
-  }).eq('id', taskToDelete.id);
+  });
   btnConfirmDelete.disabled = false;
 
   if(error){ alert('Erro ao cancelar: ' + error.message); return; }
@@ -768,5 +795,4 @@ async function init(){
 }
 init();
 
-/* expose for debug */
 window.__manicure_app_v4 = { loadTasks, loadClients, loadProcs, syncAllFromSupabase, renderCalendar, renderDayTableForSelected };
