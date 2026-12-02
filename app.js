@@ -643,7 +643,7 @@ tableNextDay.addEventListener('click', ()=>{ selectedDate.setDate(selectedDate.g
 
 drawerClientsBtn.addEventListener('click', ()=>{ clientsView.style.display=''; procsView.style.display='none'; drawerContent.style.display=''; drawerContentBackdrop.style.display='block'; refreshClientsTable(); refreshClientOptions(); });
 drawerProcsBtn.addEventListener('click', ()=>{ procsView.style.display=''; clientsView.style.display='none'; drawerContent.style.display=''; drawerContentBackdrop.style.display='block'; refreshProcsTable(); refreshProcedureOptions(); });
-drawerReportBtn.addEventListener('click', ()=>{ openReportModal(); });
+drawerReportBtn.addEventListener('click', ()=>{ window.location.href = 'tabela.html'; });
 drawerContentBackdrop.addEventListener('click', ()=>{ drawerContent.style.display='none'; drawerContentBackdrop.style.display='none'; });
 
 /* apply collapse */
