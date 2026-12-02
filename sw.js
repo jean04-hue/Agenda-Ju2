@@ -1,4 +1,4 @@
-const CACHE_NAME = 'agenda-ajullya-v6';
+const CACHE_NAME = 'agenda-ajullya-v7';
 const ASSETS = [
   './',
   './index.html',
@@ -7,7 +7,8 @@ const ASSETS = [
   './app.js',
   './tabela.js',
   './manifest.json',
-  './icon.svg'
+  './icon-192.png',
+  './icon-512.png'
 ];
 
 self.addEventListener('install', event => {

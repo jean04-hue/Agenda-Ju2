@@ -4,12 +4,12 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
   <meta name="theme-color" content="#5f8cf0" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Agenda da Ajullya</title>
   <link rel="manifest" href="manifest.json" />
-  <link rel="icon" href="icon.svg" type="image/svg+xml" />
-  <link rel="apple-touch-icon" href="icon.svg" />
+  <link rel="icon" href="icon-192.png" type="image/png" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
   <link rel="stylesheet" href="styles.css">
   <style>
     .login-overlay {
@@ -29,7 +29,6 @@
     .login-card .field { text-align: left; }
     .login-error { color: var(--danger); font-size: 13px; margin-top: 8px; display: none; font-weight: 600; }
 
-    /* Menu dropdown dos 3 pontinhos */
     .more-menu {
       position: absolute; top: 56px; right: 16px;
       background: white; border-radius: 12px;
@@ -45,7 +44,6 @@
     }
     .more-item:hover { background: #f1f6ff; color: var(--accent-600); }
 
-    /* Aba Eu (Perfil) */
     .profile-card {
       background: white; border-radius: 16px; padding: 20px;
       margin: 12px; box-shadow: var(--shadow);
@@ -119,7 +117,7 @@
     <div id="moreMenu" class="more-menu">
       <div class="more-item" id="more-today">📅 Ir para Hoje</div>
       <div class="more-item" id="more-sync">🔄 Sincronizar Banco</div>
-      <div class="more-item" id="more-install" style="display:none;">📲 Instalar Aplicativo</div>
+      <div class="more-item" id="more-install">📲 Instalar Aplicativo</div>
       <div class="more-item" id="more-report">📊 Abrir Relatórios</div>
     </div>
 
@@ -189,7 +187,7 @@
           </div>
 
           <div style="display:flex;flex-direction:column;gap:8px;">
-            <button class="btn primary" id="meBtnInstall" style="width:100%;display:none;">📲 Instalar App no Celular</button>
+            <button class="btn primary" id="meBtnInstall" style="width:100%;">📲 Instalar App no Celular</button>
             <button class="btn ghost" id="meBtnSettings" style="width:100%;color:#1e293b;">⚙️ Configurar Horários</button>
             <button class="btn ghost" id="meBtnLogout" style="width:100%;color:var(--danger);">🚪 Sair da Conta</button>
           </div>
