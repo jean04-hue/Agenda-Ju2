@@ -66,7 +66,6 @@ const db = {
     }
   }
 };
-
 const TabelaApp = (() => {
   let allTasks = [];
   let clientsMap = {};
@@ -126,7 +125,9 @@ const TabelaApp = (() => {
       price: Number(row.price),
       done: Boolean(row.done),
       canceled: Boolean(row.canceled),
-      cancelReason: row.cancel_reason || ''
+      cancelReason: row.cancel_reason || '',
+      packageId: row.package_id || null,
+      sessionNumber: row.session_number ? Number(row.session_number) : null
     }));
   }
 
@@ -186,7 +187,6 @@ const TabelaApp = (() => {
 
     return null;
   }
-
   function applyFilter() {
     const range = getDateRange();
     if (!range) {
@@ -233,9 +233,17 @@ const TabelaApp = (() => {
       const pName = (procsMap[t.procId] || {}).name || 'Procedimento';
       const initials = cName.slice(0, 2).toUpperCase();
 
+      const pkgTag = t.packageId
+        ? `<span style="background:#fce7f3;color:#be185d;font-size:11px;padding:2px 6px;border-radius:999px;margin-left:6px;font-weight:700;">Pacote ${t.sessionNumber || 1}/4</span>`
+        : '';
+
       let badgeHtml = '<span class="badge pending">Pendente</span>';
       if (t.canceled) badgeHtml = '<span class="badge cancel">Cancelado</span>';
       else if (t.done) badgeHtml = '<span class="badge done">Concluído</span>';
+
+      const priceText = t.canceled
+        ? '-'
+        : (t.packageId && t.sessionNumber > 1 ? 'Incluso (Pacote)' : formatCurrency(t.price));
 
       const row = document.createElement('div');
       row.className = 'row';
@@ -243,14 +251,14 @@ const TabelaApp = (() => {
         <div class="left">
           <div class="avatar">${initials}</div>
           <div class="meta">
-            <div class="name">${cName} — ${pName}</div>
+            <div class="name">${cName} — ${pName}${pkgTag}</div>
             <div class="proc">${formatDateBR(t.startDate)} às ${formatTime(t.startDate)} • ${t.durationMin} min</div>
             ${t.canceled ? `<div class="reason">Motivo: ${t.cancelReason || 'Não informado'}</div>` : ''}
           </div>
         </div>
         <div class="right">
           ${badgeHtml}
-          <div>${t.canceled ? '-' : formatCurrency(t.price)}</div>
+          <div>${priceText}</div>
         </div>
       `;
       reportTable.appendChild(row);
@@ -262,18 +270,21 @@ const TabelaApp = (() => {
       alert('Não há dados para exportar neste filtro.');
       return;
     }
-    const headers = ['Data', 'Hora', 'Cliente', 'Procedimento', 'Duracao_Min', 'Valor', 'Status', 'Motivo_Cancelamento'];
+
+    const headers = ['Data', 'Hora', 'Cliente', 'Procedimento', 'Pacote_Sessao', 'Duracao_Min', 'Valor', 'Status', 'Motivo_Cancelamento'];
     const lines = [headers.join(';')];
 
     lastFilteredItems.forEach(t => {
       const cName = (clientsMap[t.clientId] || {}).name || '';
       const pName = (procsMap[t.procId] || {}).name || '';
+      const pkgCol = t.packageId ? `Sessao ${t.sessionNumber || 1}/4` : 'Avulso';
       const status = t.canceled ? 'Cancelado' : (t.done ? 'Concluido' : 'Pendente');
       lines.push([
         formatDateBR(t.startDate),
         formatTime(t.startDate),
         `"${cName}"`,
         `"${pName}"`,
+        `"${pkgCol}"`,
         t.durationMin,
         t.price.toFixed(2).replace('.', ','),
         status,
