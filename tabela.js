@@ -2,8 +2,8 @@
  * tabela.js — Dashboard de Relatórios protegido por Token JWT do Supabase
  */
 
-const SUPABASE_URL = 'https://supabase.co';
-const SUPABASE_KEY = 'COLE_SUA_SUPABASE_PUBLISHABLE_KEY_AQUI'; // <-- Cole sua chave sb_publishable_... aqui
+const SUPABASE_URL = 'https://rxvyviobnjhxxgdqrsnj.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_mBRRtDwsUCKJl8DLJmz_3g_bnz492DF'; // <-- Cole sua chave sb_publishable_... aqui
 const AUTH_STORAGE_KEY = 'ajullya_auth_session_v1';
 
 const auth = {

@@ -1,7 +1,7 @@
 /* app.js — Manicure v7 (PWA + Auth JWT + Configurações + Aba Eu + E-mail Resend) */
 
 // ATENÇÃO: a URL precisa ter o ID do seu projeto, ex.: https://abcdefgh.supabase.co
-const SUPABASE_URL = 'https://supabase.co';
+const SUPABASE_URL = 'https://rxvyviobnjhxxgdqrsnj.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_mBRRtDwsUCKJl8DLJmz_3g_bnz492DF';
 const AUTH_STORAGE_KEY = 'ajullya_auth_session_v1';
 const MAILER_WORKER_URL = ''; // <-- Cole aqui a URL do seu Worker de e-mail, se houver
